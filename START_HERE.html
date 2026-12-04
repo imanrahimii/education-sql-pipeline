@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Education Outcomes | SQL Pipeline Lab</title>
+<style>
+body{font:17px/1.6 system-ui,sans-serif;color:#16343e;max-width:54rem;padding:0 1rem;margin:3rem auto}
+h1,h2,h3{line-height:1.2}h2{margin-top:2.4rem}aside,pre{background:#edf5f4;padding:1rem;overflow:auto}
+aside{border-left:4px solid #19736d}table{border-collapse:collapse;width:100%}th,td{padding:.55rem;text-align:left;border-bottom:1px solid #c4d4d8}
+th{background:#edf5f4}a{color:#145963}code{font-size:.9em}
+</style>
+</head>
+<body>
+<h1>Higher education outcomes with a SQL ETL pipeline</h1>
+<p>Azure Databricks practice for the EL1 Data Analyst interview</p>
+<aside><strong>Your assignment.</strong> Produce a cohort report from synthetic student and survey records, then refresh it when a late correction file arrives. Explain how you checked that nobody was counted twice.</aside>
+
+<h2>1. Understand what you are building</h2>
+<p>In the first lab you connected notebook tasks yourself. In this lab you select the middle card, <strong>ETL pipeline</strong>. The SQL describes each output and names its inputs in the <code>FROM</code> and <code>JOIN</code> clauses. When Lakeflow sees that <code>gold_outcomes</code> reads from Silver, it knows that Silver has to be ready first.</p>
+<table>
+<tr><th>Layer</th><th>What you will see</th><th>Why it exists</th></tr>
+<tr><td>Incoming</td><td>CSV files in a Unity Catalog volume</td><td>New deliveries land here.</td></tr>
+<tr><td>Bronze</td><td><code>bronze_students</code>, <code>bronze_survey</code></td><td>Streaming tables preserve delivered rows, including duplicate records. Auto Loader tracks processed input files across normal updates.</td></tr>
+<tr><td>Silver</td><td><code>silver_students</code>, <code>silver_survey</code>, <code>quarantine_students</code></td><td>Materialized views store cleaned data and a separate list of malformed student rows. Each student has at most one current record.</td></tr>
+<tr><td>Gold</td><td><code>gold_outcomes</code></td><td>A materialized view stores counts by cohort, age band and outcome. These counts support the cohort report.</td></tr>
+</table>
+<p><strong>Two kinds of duplicates.</strong> Auto Loader handles a file it has seen before. The Silver SQL handles repeated records, including when the same records arrive inside a new file. A full refresh can reset file-processing state and reread inputs. Use normal updates for this exercise and keep the inputs available.</p>
+<p><a href="https://learn.microsoft.com/en-us/azure/databricks/ldp/developer/sql-dev">Microsoft Learn — Develop Lakeflow pipelines with SQL</a></p>
+
+<h2>2. Prepare your input folders</h2>
+<ol>
+<li>Extract the ZIP. Use your existing Azure Databricks workspace with Unity Catalog and Lakeflow ETL pipeline access. You need a writable catalog and permission to create the schema and volume, upload files and publish pipeline outputs. The lab uses <code>dbw_sales_iman01</code>. If you use a different catalog, change it in the SQL files and pipeline settings.</li>
+<li>In a SQL notebook with compute attached, or the SQL editor with a warehouse, run both statements in <code>sql/01_setup.sql</code>. This creates the <code>education_sql_lab</code> schema and <code>incoming</code> volume.</li>
+<li>In <strong>Catalog → dbw_sales_iman01 → education_sql_lab → incoming</strong>, create two directories inside the volume, <code>students</code> and <code>surveys</code>. If the directory option is unavailable, run the two lines below in a Python notebook on volume-capable compute.</li>
+</ol>
+<pre>dbutils.fs.mkdirs("/Volumes/dbw_sales_iman01/education_sql_lab/incoming/students")
+dbutils.fs.mkdirs("/Volumes/dbw_sales_iman01/education_sql_lab/incoming/surveys")</pre>
+<p>Upload <code>students_batch_1.csv</code> into <code>students</code> and <code>survey.csv</code> into <code>surveys</code>. Keep <code>students_batch_2.csv</code> on your computer until step 4. The timing gives you a baseline to compare against.</p>
+
+<h2>3. Create the ETL pipeline and run the baseline</h2>
+<ol>
+<li>Open <strong>Jobs &amp; Pipelines</strong>. Under <strong>Create new</strong>, select the middle card, <strong>ETL pipeline</strong>. Use the code editor for the pipeline. Name it <strong>Education Outcomes SQL</strong>.</li>
+<li>In pipeline settings, set the default destination <strong>Catalog</strong> to <code>dbw_sales_iman01</code> and <strong>Schema</strong> to <code>education_sql_lab</code>. Use serverless if available. Leave the pipeline in triggered mode for this exercise so you control when each update runs.</li>
+<li>In the pipeline asset browser, click <strong>+</strong> next to the root, choose <strong>Transformation</strong>, select <strong>SQL</strong>, and name it <code>education_outcomes</code>. Paste the full contents of <code>sql/02_pipeline.sql</code> into that transformation. If the editor opens a blank SQL transformation for you, use it. The setup, checkpoint and exercise files are for a separate SQL notebook or editor.</li>
+<li>Click <strong>Run pipeline</strong> and open the completed update. Look for the inputs and outputs in the graph. Follow the arrows from <code>bronze_students</code> to <code>silver_students</code> and then <code>gold_outcomes</code>. The survey branch also feeds Gold.</li>
+<li>Run <code>sql/03_checkpoints.sql</code> in a separate SQL notebook or editor. Save the baseline counts below before uploading batch 2.</li>
+</ol>
+<p><a href="https://learn.microsoft.com/en-us/azure/databricks/dlt/dlt-multi-file-editor">Microsoft Learn — Lakeflow Pipelines Editor</a></p>
+<p><strong>Checkpoint.</strong> Bronze has 802 student rows. Silver has 800 eligible students, with 738 known continuation outcomes and 62 unknown. One malformed input row is visible in quarantine. The other extra Bronze row is an identical duplicate.</p>
+
+<h2>4. Deliver the late correction and refresh</h2>
+<ol>
+<li>Upload <code>students_batch_2.csv</code> into the <code>students</code> directory alongside batch 1.</li>
+<li>Click <strong>Run pipeline</strong> again for a normal update. Run the checkpoints after the update succeeds.</li>
+<li>Run a third normal update with no new files and compare the results.</li>
+</ol>
+<table>
+<tr><th>Update</th><th>Raw student rows</th><th>Eligible</th><th>Known continuation</th><th>Unknown</th></tr>
+<tr><td>Batch 1 only</td><td>802</td><td>800</td><td>738</td><td>62</td></tr>
+<tr><td>After batch 2 arrives</td><td>835</td><td>800</td><td>769</td><td>31</td></tr>
+<tr><td>Run again, same files</td><td>835</td><td>800</td><td>769</td><td>31</td></tr>
+</table>
+<p><strong>Trace one record.</strong> <code>S0000</code> has a blank continuation outcome at revision 1. Batch 2 delivers revision 2 with <code>continued=1</code> twice. Bronze records the deliveries. Silver collapses the identical revision 2 rows and places revision 2 ahead of revision 1. Gold now counts <code>S0000</code> as eligible, observed, and continued.</p>
+<p><strong>Read the SQL in that order.</strong> <code>SELECT DISTINCT</code> collapses identical business records. <code>DENSE_RANK</code> assigns rank 1 to the highest revision within each student. A count at rank 1 exposes conflicting latest rows. The lab excludes those conflicts, and its quarantine view lists malformed student rows. For official reporting, log conflicts explicitly and agree on how to resolve them before release.</p>
+
+<h2>5. Practise the SQL yourself</h2>
+<p>Open <code>sql/04_practice.sql</code> after batch 2. Fill each TODO and run one query at a time. Compare with the commented answers in <code>sql/05_solutions.sql</code>.</p>
+<table>
+<tr><th>Skill</th><th>Question to answer</th><th>Expected clue</th></tr>
+<tr><td>GROUP BY and HAVING</td><td>Which student IDs arrive more than once?</td><td><code>S0000</code> and <code>S0001</code> each have three raw rows.</td></tr>
+<tr><td>Window functions</td><td>Which revision wins for S0000?</td><td>Both revision 2 rows have rank 1 before deduplication.</td></tr>
+<tr><td>Conditional reporting</td><td>How does survey coverage differ from the employment outcome rate?</td><td>Domestic 155/400 responded and 118/155 had a positive outcome. International 119/400 responded and 72/119 had a positive outcome.</td></tr>
+<tr><td>Anti join with NOT EXISTS</td><td>Which survey record has no matching student?</td><td>One row for <code>UNMATCHED</code>.</td></tr>
+<tr><td>CTE and conditional aggregation</td><td>What is the employment outcome gap in percentage points?</td><td>15.62 percentage points domestic minus international among respondents, without adjustment.</td></tr>
+</table>
+
+<h2>6. Run the checks locally or in GitHub Actions</h2>
+<p>From the extracted project root, run the following with Python 3.11. The test executes the shared Silver and Gold SELECT queries against synthetic fixtures in SQLite and checks outcomes before and after the correction, duplicates and survey totals. Databricks verifies streaming ingestion and pipeline execution when you run the lab in Azure.</p>
+<pre>python -m unittest discover -s tests -v</pre>
+<p>To practise CI, push this folder to a new empty GitHub repository, keeping <code>.github/workflows/ci.yml</code> at the repo root. In the repository's Actions tab, open <strong>Education SQL pipeline checks</strong> and inspect the <code>test</code> job. CI uses the bundled synthetic data and needs no Databricks credentials.</p>
+<pre>git init -b main
+git add .
+git commit -m "Add education SQL pipeline lab"
+git remote add origin YOUR_ACTUAL_HTTPS_REPOSITORY_URL
+git push -u origin main</pre>
+
+<h2>7. Explain it in the interview</h2>
+<p><strong>Why did you choose a pipeline?</strong> “I defined the outputs in SQL. Lakeflow determined the processing order from the table dependencies, and Auto Loader picked up the new correction file on the next update.”</p>
+<p><strong>How did you check correctness?</strong> “I reconciled the raw and cleaned counts. The late file resolved 31 unknown outcomes while the eligible population stayed at 800. A repeat update produced the same counts. I also traced one corrected student back to the source file.”</p>
+<p><strong>Can we use the employment gap as a policy finding?</strong> “It describes respondents in this synthetic exercise. The two groups had different response rates, so for official analysis I'd confirm eligibility, examine nonresponse and apply the approved survey and disclosure methodology before briefing the result.”</p>
+<p><strong>If an update fails.</strong> Open the failed dataset and inspect its first error. A missing path usually means the file is in the wrong volume directory or a filename differs. For a permissions error, check the pipeline run identity's access to the volume, catalog and schema. If you already uploaded batch 2 before the first run, use the batch 2 checkpoint. To practise the baseline again, use a fresh lab destination and folders with only batch 1 staged.</p>
+</body>
+</html>
